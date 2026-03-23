@@ -11,6 +11,18 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import Svg, {
+  Circle,
+  ClipPath,
+  Defs,
+  G,
+  Line,
+  LinearGradient,
+  Path,
+  Rect,
+  Stop,
+  Text as SvgText,
+} from "react-native-svg";
 import { useAppStore } from "../../store/useAppStore";
 
 // ── Helpers ───────────────────────────────────────────────────
@@ -208,10 +220,110 @@ function RiskScansPanel({ riskLevel, scans, onClose, onViewResult }) {
   );
 }
 
+
+// ── Threat Chart ──────────────────────────────────────────────
+function ThreatChart({ scanHistory, onViewResult }) {
+  const W = 340, H = 160, PL = 36, PR = 10, PT = 12, PB = 28;
+  const iW = W - PL - PR, iH = H - PT - PB;
+  const scans  = [...scanHistory].reverse().slice(-10);
+  const nScans = scans.length;
+
+  const pts = scans.map((s, i) => {
+    const pct  = s.items > 0 ? Math.min((s.threats / s.items) * 100, 100) : 0;
+    const risk = pct > 70 ? "High" : pct > 30 ? "Medium" : "Low";
+    const x    = nScans > 1 ? PL + (i / (nScans - 1)) * iW : PL + iW / 2;
+    const y    = PT + iH - (pct / 100) * iH;
+    return { x, y, pct, risk, s };
+  });
+
+  let linePath = "";
+  if (pts.length >= 2) {
+    linePath = `M${pts[0].x},${pts[0].y}`;
+    for (let i = 1; i < pts.length; i++) {
+      const cx = (pts[i-1].x + pts[i].x) / 2;
+      linePath += ` C${cx},${pts[i-1].y} ${cx},${pts[i].y} ${pts[i].x},${pts[i].y}`;
+    }
+  }
+  const fillPath = pts.length >= 2
+    ? `${linePath} L${pts[pts.length-1].x},${PT+iH} L${pts[0].x},${PT+iH} Z`
+    : "";
+
+  const y30 = PT + iH - 0.30 * iH;
+  const y70 = PT + iH - 0.70 * iH;
+  const dotColor = (r) => r === "High" ? "#8B0000" : r === "Medium" ? "#D97706" : "#16A34A";
+  const dotBg    = (r) => r === "High" ? "#FEE2E2" : r === "Medium" ? "#FEF3C7" : "#D1FAE5";
+
+  return (
+    <View style={ch.wrap}>
+      <View style={ch.header}>
+        <View>
+          <Text style={ch.title}>Weekly Threat Trend</Text>
+          <Text style={ch.sub}>Tap any dot to view scan result</Text>
+        </View>
+        <View style={ch.legend}>
+          {[["#8B0000","High"],["#D97706","Med"],["#16A34A","Low"]].map(([c,l]) => (
+            <View key={l} style={ch.legendItem}>
+              <View style={[ch.legendDot, { backgroundColor: c }]} />
+              <Text style={ch.legendText}>{l}</Text>
+            </View>
+          ))}
+        </View>
+      </View>
+      <Svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: 160 }}>
+        <Defs>
+          <LinearGradient id="grad" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0%" stopColor="#8B0000" stopOpacity="0.12" />
+            <Stop offset="100%" stopColor="#8B0000" stopOpacity="0" />
+          </LinearGradient>
+          <ClipPath id="area">
+            <Rect x={PL} y={PT} width={iW} height={iH} />
+          </ClipPath>
+        </Defs>
+        <Rect x={PL} y={PT}  width={iW} height={y30-PT}    fill="#FEE2E2" opacity="0.3" clipPath="url(#area)" />
+        <Rect x={PL} y={y30} width={iW} height={y70-y30}   fill="#FEF3C7" opacity="0.3" clipPath="url(#area)" />
+        <Rect x={PL} y={y70} width={iW} height={PT+iH-y70} fill="#D1FAE5" opacity="0.3" clipPath="url(#area)" />
+        <Line x1={PL} y1={y30} x2={W-PR} y2={y30} stroke="#D97706" strokeWidth="0.8" strokeDasharray="3,3" opacity="0.7" />
+        <Line x1={PL} y1={y70} x2={W-PR} y2={y70} stroke="#8B0000" strokeWidth="0.8" strokeDasharray="3,3" opacity="0.7" />
+        <SvgText x={W-PR+1} y={y30+3} fontSize="7" fill="#D97706">30%</SvgText>
+        <SvgText x={W-PR+1} y={y70+3} fontSize="7" fill="#8B0000">70%</SvgText>
+        {[0,25,50,75,100].map(v => {
+          const y = PT + iH - (v / 100) * iH;
+          return (
+            <G key={v}>
+              <Line x1={PL} y1={y} x2={W-PR} y2={y} stroke="#EAE6E0" strokeWidth="0.8" strokeDasharray={v === 0 ? "0" : "2,3"} />
+              <SvgText x={PL-3} y={y+3} textAnchor="end" fontSize="7" fill="#C0B8B0">{v}%</SvgText>
+            </G>
+          );
+        })}
+        <Line x1={PL} y1={PT} x2={PL} y2={PT+iH} stroke="#D9D3CC" strokeWidth="1" />
+        {nScans === 0 && (
+          <SvgText x={W/2} y={H/2} textAnchor="middle" fontSize="10" fill="#C0B8B0">
+            Run a scan to see your risk trend
+          </SvgText>
+        )}
+        <G clipPath="url(#area)">
+          {fillPath ? <Path d={fillPath} fill="url(#grad)" /> : null}
+          {linePath ? <Path d={linePath} fill="none" stroke="#8B0000" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /> : null}
+        </G>
+        {pts.map((p, i) => (
+          <G key={i} onPress={() => onViewResult(p.s)}>
+            <Circle cx={p.x} cy={p.y} r="7"  fill={dotBg(p.risk)} stroke={dotColor(p.risk)} strokeWidth="1.2" />
+            <Circle cx={p.x} cy={p.y} r="3"  fill={dotColor(p.risk)} />
+          </G>
+        ))}
+        {pts.map((p, i) => (
+          <SvgText key={i} x={p.x} y={H-2} textAnchor="middle" fontSize="7" fill="#B0A89E">S{i+1}</SvgText>
+        ))}
+      </Svg>
+    </View>
+  );
+}
+
 // ── Dashboard Page ────────────────────────────────────────────
 export default function DashboardPage() {
   const { userData, scanHistory, stats, notifications, markAllRead, markOneRead, logout } = useAppStore();
-  const [showNotifs, setShowNotifs] = useState(false);
+  const [showNotifs,  setShowNotifs]  = useState(false);
+  const [showAvatarMenu, setShowAvatarMenu] = useState(false);
   const [viewResult, setViewResult] = useState(null);
   const [riskPanel,  setRiskPanel]  = useState(null);
   const [histFilter, setHistFilter] = useState("All");
@@ -248,9 +360,23 @@ export default function DashboardPage() {
               </View>
             )}
           </TouchableOpacity>
-          <TouchableOpacity style={d.avatar} onPress={logout}>
-            <Text style={d.avatarText}>{userData?.name?.charAt(0)?.toUpperCase() || "U"}</Text>
-          </TouchableOpacity>
+          <View style={{ position: "relative" }}>
+            <TouchableOpacity style={d.avatar} onPress={() => setShowAvatarMenu(p => !p)}>
+              <Text style={d.avatarText}>{userData?.name?.charAt(0)?.toUpperCase() || "U"}</Text>
+            </TouchableOpacity>
+            {showAvatarMenu && (
+              <View style={d.avatarMenu}>
+                <View style={d.avatarMenuTop}>
+                  <Text style={d.avatarMenuName}>{userData?.name}</Text>
+                  <Text style={d.avatarMenuWelcome}>Welcome back!</Text>
+                </View>
+                <TouchableOpacity style={d.avatarMenuLogout} onPress={() => { setShowAvatarMenu(false); logout(); }}>
+                  <Ionicons name="log-out-outline" size={15} color="#8B0000" />
+                  <Text style={d.avatarMenuLogoutText}>Sign out</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
         </View>
       </View>
 
@@ -285,20 +411,25 @@ export default function DashboardPage() {
           />
         )}
 
-        {/* Quick actions */}
+        {/* Threat chart */}
+        <ThreatChart scanHistory={scanHistory} onViewResult={setViewResult} />
+
+        {/* Quick actions — Quick Scan, Full Scan (soon), Custom Scan (soon) */}
         <View style={d.actionsRow}>
           <TouchableOpacity style={d.quickScanBtn} onPress={() => router.push("/(tabs)/scan")} activeOpacity={0.85}>
-            <Ionicons name="flash" size={16} color="#fff" />
+            <Ionicons name="flash" size={15} color="#fff" />
             <Text style={d.quickScanText}>Quick Scan</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={d.outlineBtn} onPress={() => router.push("/(tabs)/quarantine")} activeOpacity={0.85}>
-            <Ionicons name="shield" size={16} color="#8B0000" />
-            <Text style={d.outlineBtnText}>Quarantine</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={d.outlineBtn} onPress={() => router.push("/(tabs)/license")} activeOpacity={0.85}>
-            <Ionicons name="key" size={16} color="#8B0000" />
-            <Text style={d.outlineBtnText}>License</Text>
-          </TouchableOpacity>
+          <View style={d.soonBtn}>
+            <View style={d.soonPill}><Text style={d.soonPillText}>Soon</Text></View>
+            <Ionicons name="desktop-outline" size={15} color="#9C8E87" />
+            <Text style={d.soonBtnText}>Full Scan</Text>
+          </View>
+          <View style={d.soonBtn}>
+            <View style={d.soonPill}><Text style={d.soonPillText}>Soon</Text></View>
+            <Ionicons name="folder-outline" size={15} color="#9C8E87" />
+            <Text style={d.soonBtnText}>Custom Scan</Text>
+          </View>
         </View>
 
         {/* Scan History */}
@@ -424,6 +555,12 @@ const d = StyleSheet.create({
   bellBadge:   { position: "absolute", top: 0, right: 0, backgroundColor: "#8B0000", borderRadius: 8, minWidth: 16, height: 16, alignItems: "center", justifyContent: "center", paddingHorizontal: 2 },
   bellBadgeText:{ color: "#fff", fontSize: 9, fontWeight: "700" },
   avatar:      { width: 36, height: 36, borderRadius: 18, backgroundColor: "#8B0000", alignItems: "center", justifyContent: "center" },
+  avatarMenu:  { position: "absolute", top: 44, right: 0, backgroundColor: "#fff", borderRadius: 16, borderWidth: 1, borderColor: "#E3DBD3", shadowColor: "#000", shadowOpacity: 0.12, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 8, minWidth: 180, zIndex: 100 },
+  avatarMenuTop:{ paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: "#F0EDE8" },
+  avatarMenuName:{ fontWeight: "700", color: "#1A1A1A", fontSize: 13 },
+  avatarMenuWelcome:{ color: "#9C8E87", fontSize: 11, marginTop: 2 },
+  avatarMenuLogout:{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 12 },
+  avatarMenuLogoutText:{ color: "#8B0000", fontWeight: "600", fontSize: 13 },
   avatarText:  { color: "#fff", fontWeight: "700", fontSize: 15 },
   scroll:      { paddingHorizontal: 20, paddingBottom: 32 },
   statsGrid:   { flexDirection: "row", flexWrap: "wrap", gap: 10, marginBottom: 16 },
@@ -432,10 +569,14 @@ const d = StyleSheet.create({
   statValue:   { fontSize: 24, fontWeight: "700" },
   statLabel:   { fontSize: 11, color: "#9C8E87", marginTop: 2 },
   actionsRow:  { flexDirection: "row", gap: 8, marginBottom: 20 },
-  quickScanBtn:{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: "#8B0000", borderRadius: 12, paddingVertical: 12, shadowColor: "#8B0000", shadowOpacity: 0.3, shadowRadius: 6, shadowOffset: { width: 0, height: 3 }, elevation: 3 },
-  quickScanText:{ color: "#fff", fontWeight: "700", fontSize: 13 },
-  outlineBtn:  { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: "#FDF0F0", borderRadius: 12, paddingVertical: 12, borderWidth: 1.5, borderColor: "#8B0000" },
-  outlineBtnText:{ color: "#8B0000", fontWeight: "700", fontSize: 13 },
+  quickScanBtn:{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, backgroundColor: "#8B0000", borderRadius: 12, paddingVertical: 12, shadowColor: "#8B0000", shadowOpacity: 0.3, shadowRadius: 6, shadowOffset: { width: 0, height: 3 }, elevation: 3 },
+  quickScanText:{ color: "#fff", fontWeight: "700", fontSize: 12 },
+  soonBtn:     { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, backgroundColor: "#F5F0EB", borderRadius: 12, paddingVertical: 12, borderWidth: 1, borderColor: "#E3DBD3", opacity: 0.65, position: "relative" },
+  soonBtnText: { color: "#9C8E87", fontWeight: "600", fontSize: 12 },
+  soonPill:    { position: "absolute", top: -6, right: 6, backgroundColor: "#E3DBD3", borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1 },
+  soonPillText:{ fontSize: 8, color: "#6B6460", fontWeight: "700", textTransform: "uppercase" },
+  outlineBtn:  { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, backgroundColor: "#FDF0F0", borderRadius: 12, paddingVertical: 12, borderWidth: 1.5, borderColor: "#8B0000" },
+  outlineBtnText:{ color: "#8B0000", fontWeight: "700", fontSize: 12 },
   section:     { backgroundColor: "#fff", borderRadius: 18, borderWidth: 1, borderColor: "#E3DBD3", overflow: "hidden" },
   sectionHeader:{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: "#F0EDE8" },
   sectionTitle:{ fontWeight: "700", color: "#1A1A1A", fontSize: 15 },
@@ -525,4 +666,15 @@ const ov = StyleSheet.create({
   outlineBtnText:{ color: "#1A1A1A", fontWeight: "600", fontSize: 14 },
   doneBtn:    { flex: 1, backgroundColor: "#8B0000", borderRadius: 12, paddingVertical: 14, alignItems: "center" },
   doneBtnText:{ color: "#fff", fontWeight: "700", fontSize: 14 },
+});
+
+const ch = StyleSheet.create({
+  wrap:       { backgroundColor: "#fff", borderRadius: 18, borderWidth: 1, borderColor: "#E3DBD3", padding: 16, marginBottom: 16 },
+  header:     { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 8 },
+  title:      { fontWeight: "700", color: "#1A1A1A", fontSize: 14 },
+  sub:        { color: "#9C8E87", fontSize: 11, marginTop: 2 },
+  legend:     { flexDirection: "row", gap: 10 },
+  legendItem: { flexDirection: "row", alignItems: "center", gap: 4 },
+  legendDot:  { width: 7, height: 7, borderRadius: 4 },
+  legendText: { fontSize: 10, color: "#9C8E87" },
 });
